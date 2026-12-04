@@ -98,6 +98,26 @@ documentation registers a project that can never build. A repository
 with no `.readthedocs.yaml` instead gets a note in the job summary
 naming which jobs skip and why.
 
+## Repository metadata
+
+Both workflows open with a `repository-metadata` job, as the build and
+release workflows in the sibling `*-workflows` repositories do. It runs
+[repository-metadata-action][repo-metadata] and writes a "GitHub
+Environment" section to the run summary: the repository, the event, the
+ref and the actor and, when a caller passes `gerrit_refspec`, the Gerrit
+change. In `docs-build.yaml` it runs once the input validation passes,
+beside the audit; in `docs-audit.yaml` it runs beside the audit.
+
+The job is informational. It sets `continue-on-error`, so a failure
+there never fails a run, and no other job needs it or reads from it. It
+requests `contents: read` alone, which every caller already grants, so
+callers need no change. It passes no token, uploads no artifact, and
+runs under the same egress allow-list as the other jobs.
+
+A caller that runs both workflows, or one of them alongside another
+workflow that writes the same section, sets `repository_metadata: false`
+on all but one call to keep a single copy in the run summary.
+
 ## Usage
 
 Call from a thin caller workflow. See `examples/docs-build/` for a
@@ -288,6 +308,7 @@ documentation layout.
 | ReadTheDocs | `rtd_enabled`, `rtd_project`, `rtd_parent_project`, `rtd_parent_suffix`, `rtd_project_overrides`, `rtd_default_version`, `rtd_default_branch`, `lftools_version`                     |
 | Hardening   | `harden_runner_egress`, `harden_runner_allowlist`, `harden_runner_supplemental_allowlist`, `harden_runner_supplemental_unpinned`, `harden_runner_extra_endpoints`                    |
 | Timeouts    | `docs_timeout_minutes`, `rtd_timeout_minutes`                                                                                                                                        |
+| Reporting   | `repository_metadata`                                                                                                                                                                |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -325,6 +346,7 @@ so tests cover it without a workflow run:
 | [tox-run-action][tox-run]                        | Runs the documentation and link-check environments                    |
 | [checkout-gerrit-change-action][checkout-gerrit] | Fetches an unmerged Gerrit change                                     |
 | [harden-runner-block-action][harden-block]       | Loads the organisation egress allow-list                              |
+| [repository-metadata-action][repo-metadata]      | Writes the repository metadata summary                                |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -358,3 +380,4 @@ in-memory double.
 [tox-run]: https://github.com/lfreleng-actions/tox-run-action
 [checkout-gerrit]: https://github.com/lfreleng-actions/checkout-gerrit-change-action
 [harden-block]: https://github.com/lfreleng-actions/harden-runner-block-action
+[repo-metadata]: https://github.com/lfreleng-actions/repository-metadata-action

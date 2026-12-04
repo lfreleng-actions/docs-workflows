@@ -305,6 +305,106 @@ jobs:
           sys.exit(1 if failures else 0)
           UNPINNED
 
+      # The repository-metadata job only reports. A job that needs it,
+      # or reads from it, would let an informational failure stop the
+      # pipeline, and a wider grant would ask callers for more than
+      # they already give.
+      - name: 'Repository metadata job stays informational'
+        shell: bash
+        run: |
+          # Repository metadata job stays informational
+          python3 - <<'METADATA'
+          import sys, yaml
+
+          JOB = "repository-metadata"
+          ACTION = "lfreleng-actions/repository-metadata-action@"
+          HARDEN = ("lfreleng-actions/harden-runner-block-action@",
+                    "step-security/harden-runner@")
+          failures = 0
+
+          def fail(path, message):
+              global failures
+              print(f"::error file={path}::{message}")
+              failures += 1
+
+          for path in (".github/workflows/docs-build.yaml",
+                       ".github/workflows/docs-audit.yaml"):
+              with open(path, encoding="utf-8") as f:
+                  wf = yaml.safe_load(f)
+              # PyYAML reads the bare 'on' key as True.
+              call = wf.get("on", wf.get(True))["workflow_call"]
+              inputs = call["inputs"]
+              option = inputs.get("repository_metadata", {})
+              if (option.get("type") != "boolean"
+                      or option.get("default") is not True):
+                  fail(path, "Input repository_metadata must be a boolean "
+                       "defaulting to true")
+
+              jobs = wf["jobs"]
+              spec = jobs.get(JOB)
+              if spec is None:
+                  fail(path, f"Job '{JOB}' is missing")
+                  continue
+              if spec.get("name") != "Repository Metadata":
+                  fail(path, f"Job '{JOB}' must be named 'Repository Metadata'")
+              if "inputs.repository_metadata" not in str(spec.get("if", "")):
+                  fail(path, f"Job '{JOB}' must gate on "
+                       "inputs.repository_metadata")
+              if spec.get("continue-on-error") is not True:
+                  fail(path, f"Job '{JOB}' must set continue-on-error: true")
+              if spec.get("permissions") != {"contents": "read"}:
+                  fail(path, f"Job '{JOB}' must request contents: read "
+                       f"alone; found {spec.get('permissions')!r}")
+              want_needs = "validate" if "validate" in jobs else None
+              if spec.get("needs") != want_needs:
+                  fail(path, f"Job '{JOB}' needs must be {want_needs!r}; "
+                       f"found {spec.get('needs')!r}")
+
+              for other, other_spec in jobs.items():
+                  if other == JOB:
+                      continue
+                  needs = other_spec.get("needs", [])
+                  needs = [needs] if isinstance(needs, str) else needs
+                  if JOB in needs or f"needs.{JOB}" in str(other_spec):
+                      fail(path, f"Job '{other}' depends on '{JOB}'")
+              if f"jobs.{JOB}" in str(call.get("outputs", {})):
+                  fail(path, f"A workflow output reads from '{JOB}'")
+
+              steps = spec.get("steps", [])
+              uses = [str(s.get("uses", "")) for s in steps]
+              if [u.split("@")[0] + "@" for u in uses[:2]] != list(HARDEN):
+                  fail(path, f"Job '{JOB}' must start with the "
+                       "harden-runner-block-action and harden-runner steps")
+              for step in steps:
+                  if str(step.get("uses", "")).startswith("actions/checkout@"):
+                      with_ = step.get("with", {}) or {}
+                      if (str(with_.get("fetch-depth")) != "0"
+                              or with_.get("persist-credentials") is not False):
+                          fail(path, f"Job '{JOB}' checkout must set "
+                               "fetch-depth: 0 and persist-credentials: false")
+              gather = [s for s in steps
+                        if str(s.get("uses", "")).startswith(ACTION)]
+              if len(gather) != 1:
+                  fail(path, f"Job '{JOB}' must run {ACTION} once")
+                  continue
+              with_ = gather[0].get("with", {}) or {}
+              if "github_token" in with_:
+                  fail(path, f"Job '{JOB}' must not pass github_token")
+              if with_.get("artifact_upload") != "false":
+                  fail(path, f"Job '{JOB}' must set artifact_upload: 'false'")
+              if with_.get("github_summary") != "true":
+                  fail(path, f"Job '{JOB}' must set github_summary: 'true'")
+              summary = str(with_.get("gerrit_summary"))
+              if "inputs.gerrit_refspec" not in summary:
+                  fail(path, f"Job '{JOB}' must derive gerrit_summary from "
+                       "inputs.gerrit_refspec")
+              print(f"{path}: {JOB} checked")
+
+          if not failures:
+              print("Repository metadata job stays informational \u2705")
+          sys.exit(1 if failures else 0)
+          METADATA
+
       # setup-uv runs 'uv python find' and executes the interpreter it
       # returns. The lookup follows its working directory, PATH and uv's
       # own variables, which an earlier step can set through GITHUB_ENV
